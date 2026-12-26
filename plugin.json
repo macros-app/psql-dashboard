@@ -1,0 +1,91 @@
+{
+  "schema_version": 1,
+  "id": "psql-dashboard",
+  "name": "PostgreSQL Dashboard",
+  "version": "0.2.0",
+  "description": "Magit-style PostgreSQL dashboard with an interactive SQL query pane, EXPLAIN trees, and grid results.",
+  "author": "macros-app",
+  "entry": "psql-dashboard.scm",
+  "depends": [],
+  "options": [
+    {
+      "key": "psql-url",
+      "label": "Connection URL",
+      "description": "PostgreSQL connection URL or conninfo string. Link to an authinfo.gpg secret (or set via init.scm / U; empty uses PG* env).",
+      "type": "secret",
+      "section": "Connection"
+    },
+    {
+      "key": "psql-command",
+      "label": "psql executable",
+      "description": "Path or name of the psql binary (use an absolute path on macOS/GUI if not on PATH).",
+      "type": "string",
+      "default": "psql",
+      "section": "Connection"
+    },
+    {
+      "key": "psql-dashboard-rows",
+      "label": "Rows per schema",
+      "description": "Maximum number of relations listed per schema on the main dashboard.",
+      "type": "int",
+      "default": 15,
+      "min": 1,
+      "max": 500,
+      "step": 5,
+      "section": "Dashboard"
+    },
+    {
+      "key": "psql-auto-refresh",
+      "label": "Auto-refresh interval (s)",
+      "description": "Polling interval in seconds when dashboard auto-refresh is enabled.",
+      "type": "int",
+      "default": 10,
+      "min": 2,
+      "max": 300,
+      "step": 1,
+      "section": "Dashboard"
+    },
+    {
+      "key": "psql-preview-rows",
+      "label": "Table preview rows",
+      "description": "Number of rows fetched by the preview (v) command.",
+      "type": "int",
+      "default": 200,
+      "min": 1,
+      "max": 10000,
+      "step": 50,
+      "section": "Query"
+    },
+    {
+      "key": "psql-results-view",
+      "label": "Results view",
+      "description": "How tabular query results open: interactive grid (CSV) or Org table.",
+      "type": "enum",
+      "default": "grid",
+      "choices": ["grid", "org"],
+      "section": "Query"
+    },
+    {
+      "key": "psql-max-rows",
+      "label": "Max result rows",
+      "description": "Output line cap for async queries before auto-cancelling psql.",
+      "type": "int",
+      "default": 2000,
+      "min": 10,
+      "max": 100000,
+      "step": 500,
+      "section": "Query"
+    },
+    {
+      "key": "psql-max-output",
+      "label": "Max result bytes",
+      "description": "Raw byte cap for async query streams (default 50 MB).",
+      "type": "int",
+      "default": 50000000,
+      "min": 1048576,
+      "max": 500000000,
+      "step": 10485760,
+      "section": "Query"
+    }
+  ]
+}

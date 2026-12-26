@@ -37,6 +37,22 @@ The screenshots use a demo database with made-up data.
 
 ## Install
 
+### Settings › Plugins (recommended)
+
+Open **Settings › Plugins** (`Cmd-,` on macOS / `Ctrl-,` on Windows and Linux,
+or **Macros › Plugins…**), paste the repository URL, and click **Install**:
+
+```
+https://github.com/macros-app/psql-dashboard
+```
+
+The bundled `plugin.json` manifest configures the entry point and exposes every
+option as a native control in **Settings › Plugins** — including linking
+`psql-url` directly to an `authinfo.gpg` entry in **Settings › Secrets**. You
+can also add a local checkout with **Add Local Folder…**.
+
+### Declarative (`init.scm`)
+
 Add this to your `init.scm` — the package is cloned from git on first launch:
 
 ```scheme
@@ -53,21 +69,26 @@ Or, while developing, load it in place:
 
 ## Configuration
 
-The connection URL lives in the editor's **option store** (order-independent —
-set it any time):
+All settings are declared as typed plugin options (via `plugin.json` and
+`define-option`), so you can edit them live in **Settings › Plugins** or set
+them in `init.scm` with `set-option` (order-independent):
 
-```scheme
-(set-option "psql-url" "postgres://user:pass@host:5432/dbname")
-```
+| Option | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `psql-url` | secret | _(empty)_ | Connection URL or conninfo string; links to `authinfo.gpg` in Settings › Secrets (empty uses `PG*` env) |
+| `psql-command` | string | `"psql"` | `psql` executable (use an absolute path if not on GUI `PATH`) |
+| `psql-dashboard-rows` | int | `15` | Relations listed per schema on the dashboard (`1`–`500`) |
+| `psql-auto-refresh` | int | `10` | Auto-refresh interval in seconds (`2`–`300`) |
+| `psql-preview-rows` | int | `200` | Rows fetched by `v` (`1`–`10000`) |
+| `psql-results-view` | enum | `"grid"` | Tabular results view: `"grid"` (CSV) or `"org"` |
+| `psql-max-rows` | int | `2000` | Async query output line cap before auto-cancelling (`10`–`100000`) |
+| `psql-max-output` | int | `50000000` | Async query raw byte cap, default 50 MB (`1048576`–`500000000`) |
 
-Anything `psql -d` accepts works (a URL or a key/value conninfo string). If the
-option is empty or unset, `psql` falls back to its own defaults — `PGHOST`,
-`PGDATABASE`, `PGUSER`, `~/.pgpass`, and friends — so an already-configured
-environment needs no option at all. Change it at runtime with `U` in any
-dashboard buffer or `M-x psql-set-url`. Passwords are redacted (`user:***@`)
-everywhere the URL is displayed.
+### Connection URL and secrets
 
-To keep the URL out of `init.scm`, point the option at an `authinfo.gpg` entry:
+To keep the URL out of `init.scm`, link **Connection URL** to an entry in
+**Settings › Secrets** (`authinfo.gpg`), or point the option at a secret
+reference in `init.scm`:
 
 ```scheme
 (set-option "psql-url" (secret-get "prod-read-only" ""))
@@ -77,28 +98,44 @@ The first command that needs the server asks for the authinfo passphrase, then
 — if there's no `prod-read-only` entry yet — for the URL itself, and offers to
 save it.
 
-The psql executable is the `psql-command` option (default `"psql"`). The GUI
-editor does **not** inherit your shell PATH, so on a typical macOS install
-point it at the binary directly:
+You can also pass a plain URL or conninfo string in `init.scm`:
+
+```scheme
+(set-option "psql-url" "postgres://user:pass@host:5432/dbname")
+```
+
+Anything `psql -d` accepts works. If the option is empty or unset, `psql` falls
+back to its own defaults — `PGHOST`, `PGDATABASE`, `PGUSER`, `~/.pgpass`, and
+friends — so an already-configured environment needs no option at all. Change it
+at runtime with `U` in any dashboard buffer or `M-x psql-set-url`. Passwords are
+redacted (`user:***@`) everywhere the URL is displayed. Changing `psql-url` or
+`psql-dashboard-rows` updates open dashboard views immediately via
+`add-option-watcher`.
+
+### `psql` binary and other options
+
+The GUI editor does **not** inherit your shell PATH, so on a typical macOS
+install point `psql-command` at the binary directly (in **Settings › Plugins**
+or `init.scm`):
 
 ```scheme
 (set-option "psql-command" "/opt/homebrew/opt/libpq/bin/psql")   ; Homebrew libpq
 ;; or "/Applications/Postgres.app/Contents/Versions/latest/bin/psql"
 ```
 
+Typed option examples in `init.scm`:
+
+```scheme
+(set-option "psql-dashboard-rows" 15)     ; relations per schema on the dashboard
+(set-option "psql-auto-refresh" 10)       ; auto-refresh interval, seconds
+(set-option "psql-preview-rows" 200)      ; rows `v` fetches
+(set-option "psql-results-view" "grid")   ; or "org" for org-table results
+```
+
 Faces are user-overridable — redefine after loading (and re-apply after a
 `load-theme`, which wipes the palette): `psql-header`, `psql-section`,
 `psql-ok`, `psql-warn`, `psql-err`, `psql-dim`, `psql-bar` (inline bars and
 sparklines).
-
-Other options (all strings, like every option):
-
-```scheme
-(set-option "psql-dashboard-rows" "15")   ; relations per schema on the dashboard
-(set-option "psql-auto-refresh" "10")     ; auto-refresh interval, seconds
-(set-option "psql-preview-rows" "200")    ; rows `v` fetches
-(set-option "psql-results-view" "grid")   ; or "org" for org-table results
-```
 
 ## Launch
 
@@ -345,8 +382,8 @@ Two caps guard runaway results, both leaving what already arrived visible and
 labeling the buffer `… truncated …`:
 
 ```scheme
-(set-option "psql-max-rows" "2000")       ; output lines kept (default 2000)
-(set-option "psql-max-output" "50000000") ; raw stream backstop, bytes (50 MB)
+(set-option "psql-max-rows" 2000)         ; output lines kept (default 2000)
+(set-option "psql-max-output" 50000000)   ; raw stream backstop, bytes (50 MB)
 ```
 
 Hitting either cap **kills psql**, which drops the connection and cancels the

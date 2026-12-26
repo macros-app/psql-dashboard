@@ -56,16 +56,96 @@
 ;;;   key — this package adds no global bindings).
 
 ;; ── configuration ────────────────────────────────────────────────────────────
-;; Both settings live in the editor's OPTION store so init.scm can set them
-;; regardless of load order (a package's own `define` would clobber a pre-load
-;; define, and set! can't reach across compilation units).
+;; Every setting is a typed Macros plugin option (declared in plugin.json and
+;; via `define-option`), so users can configure it either in Settings → Plugins
+;; (including linking `psql-url` to authinfo.gpg via Settings → Secrets) or via
+;; `(set-option …)` in init.scm regardless of load order.
 ;;
+;; Using `*package-directory*`'s basename as the plugin ID ensures `define-option`
+;; merges cleanly with `plugin.json` under Settings → Plugins whether installed
+;; from GitHub, Codeberg, a local folder, or init.scm.
+(define psql--plugin-id
+  (if (and (string? *package-directory*) (not (equal? *package-directory* "")))
+      (basename *package-directory*)
+      "psql-dashboard"))
+
+(define-option "psql-url"
+  'plugin      psql--plugin-id
+  'label       "Connection URL"
+  'description "PostgreSQL connection URL or conninfo string. Link to an authinfo.gpg secret (or set via init.scm / U; empty uses PG* env)."
+  'type        "secret")
+
+(define-option "psql-command"
+  'plugin      psql--plugin-id
+  'label       "psql executable"
+  'description "Path or name of the psql binary (use an absolute path on macOS/GUI if not on PATH)."
+  'type        "string"
+  'default     "psql")
+
+(define-option "psql-dashboard-rows"
+  'plugin      psql--plugin-id
+  'label       "Rows per schema"
+  'description "Maximum number of relations listed per schema on the main dashboard."
+  'type        "int"
+  'default     15
+  'min         1
+  'max         500
+  'step        5)
+
+(define-option "psql-auto-refresh"
+  'plugin      psql--plugin-id
+  'label       "Auto-refresh interval (s)"
+  'description "Polling interval in seconds when dashboard auto-refresh is enabled."
+  'type        "int"
+  'default     10
+  'min         2
+  'max         300
+  'step        1)
+
+(define-option "psql-preview-rows"
+  'plugin      psql--plugin-id
+  'label       "Table preview rows"
+  'description "Number of rows fetched by the preview (v) command."
+  'type        "int"
+  'default     200
+  'min         1
+  'max         10000
+  'step        50)
+
+(define-option "psql-results-view"
+  'plugin      psql--plugin-id
+  'label       "Results view"
+  'description "How tabular query results open: interactive grid (CSV) or Org table."
+  'type        "enum"
+  'default     "grid"
+  'choices     '("grid" "org"))
+
+(define-option "psql-max-rows"
+  'plugin      psql--plugin-id
+  'label       "Max result rows"
+  'description "Output line cap for async queries before auto-cancelling psql."
+  'type        "int"
+  'default     2000
+  'min         10
+  'max         100000
+  'step        500)
+
+(define-option "psql-max-output"
+  'plugin      psql--plugin-id
+  'label       "Max result bytes"
+  'description "Raw byte cap for async query streams (default 50 MB)."
+  'type        "int"
+  'default     50000000
+  'min         1048576
+  'max         500000000
+  'step        10485760)
+
 ;; The psql executable. The GUI editor does NOT inherit your shell PATH, so on
 ;; a Homebrew/Postgres.app machine you usually need an absolute path:
 ;;   (set-option "psql-command" "/opt/homebrew/opt/libpq/bin/psql")
 (define (psql--command)
   (let ((v (get-option "psql-command")))
-    (if (and (string? v) (not (equal? v ""))) v "psql")))
+    (if (and (string? v) (not (equal? (trim v) ""))) (trim v) "psql")))
 
 ;; The connection URL:
 ;;   (set-option "psql-url" "postgres://user:pass@host:5432/dbname")
@@ -243,8 +323,8 @@
 (define (psql--not-found? code) (or (equal? code "-1") (equal? code "127")))
 (define (psql--not-found-msg)
   (string-append "psql: can't run \"" (psql--command) "\" — set the psql-command"
-                 " option to your psql binary's full path (the GUI editor doesn't"
-                 " inherit your shell PATH), e.g."
+                 " option in Settings → Plugins or init.scm to your psql binary's"
+                 " full path (the GUI editor doesn't inherit your shell PATH), e.g."
                  " (set-option \"psql-command\" \"/opt/homebrew/opt/libpq/bin/psql\")"))
 
 (define (psql--error code stderr)
@@ -490,7 +570,7 @@
 (define (psql--bar v mx width)
   (pad-right (if (and (> mx 0) (> v 0)) (textplot-hbar v mx width) "") width))
 (define (psql--max-of nums) (if (null? nums) 0 (apply max nums)))
-(define (psql--dash-rows) (psql--option-num "psql-dashboard-rows" 15))
+(define (psql--dash-rows) (max 1 (psql--option-num "psql-dashboard-rows" 15)))
 
 ;; ── aligned rows ──────────────────────────────────────────────────────────────
 ;; A cell is a string or (text face): faced cells become sub-line accents (bars,
@@ -1372,7 +1452,7 @@
 
 ;; v: the first rows of the table at point (or of this table buffer), as a grid.
 (define (psql--ident x) (string-append "\"" (string-join (split-many x "\"") "\"\"") "\""))
-(define (psql--preview-rows) (psql--option-num "psql-preview-rows" 200))
+(define (psql--preview-rows) (max 1 (psql--option-num "psql-preview-rows" 200)))
 (define-command (psql-preview)
   (let* ((e (psql--at))
          (v (psql--view (current-buffer)))
@@ -1416,11 +1496,10 @@
   (when (equal? (current-buffer) "*psql-dashboard*") (psql-refresh)))
 
 (define (psql--apply-url u)
-  (set-option "psql-url" (trim-end (trim-start u)))
-  (psql--st! 'cat-state "")   ; new database → stale completion catalog
-  (psql--st! 'samples '())    ; …and its counters aren't comparable
-  (message (string-append "psql: url set to " (psql--display-url)))
-  (when (psql--view (current-buffer)) (psql-refresh)))
+  (let ((clean (trim-end (trim-start u))))
+    (set-option "psql-url" clean)
+    (message (string-append "psql: url set to "
+                            (if (equal? clean "") "(PG* environment)" (psql--redact clean))))))
 (define-command (psql-set-url . rest)
   (if (null? rest)
       (read-string "psql URL: " psql--apply-url)
@@ -1477,12 +1556,18 @@
 ;;     shown, and the buffer is labeled truncated.
 ;;   * "psql-max-output" (default 50 MB raw stream, via `head -c`) — the
 ;;     backstop that stops a single monster line from ballooning the editor.
+;; Read an integer option: accepts native numbers (from Settings → Plugins or
+;; typed `set-option`) as well as legacy numeric strings from older configs.
 (define (psql--option-num key default)
   (let* ((v (get-option key))
-         (n (if (string? v) (string->number v) #f)))
+         (n (cond ((number? v) (exact (round v)))
+                  ((string? v)
+                   (let ((parsed (string->number (trim v))))
+                     (if (number? parsed) (exact (round parsed)) #f)))
+                  (else #f))))
     (if n n default)))
-(define (psql--max-output) (psql--option-num "psql-max-output" 50000000))
-(define (psql--max-rows)   (psql--option-num "psql-max-rows" 2000))
+(define (psql--max-output) (max 1024 (psql--option-num "psql-max-output" 50000000)))
+(define (psql--max-rows)   (max 1 (psql--option-num "psql-max-rows" 2000)))
 
 (define-command (psql-query)
   (let ((w (get-buffer-window "*psql-query*")))
@@ -1966,7 +2051,7 @@
 ;; "grid" (default) or "org" — the "psql-results-view" option.
 (define (psql--results-view)
   (let ((v (get-option "psql-results-view")))
-    (if (and (string? v) (equal? v "org")) "org" "grid")))
+    (if (or (equal? v "org") (eq? v 'org)) "org" "grid")))
 
 ;; C-c C-c is usually pressed mid-typing in the query pane, so the results
 ;; would open in insert state — and a grid's vim keys only live in the
@@ -2641,9 +2726,28 @@
                     (list "^" "Up a level"       'psql-up)
                     (list "q" "Close"            'transient-quit))))))))
 
+;; ── live option watchers ──────────────────────────────────────────────────────
+;; React immediately when options change in Settings → Plugins or via
+;; interactive `set-option` (including `psql-set-url`).
+(define (psql--on-url-changed _val)
+  (psql--st! 'cat-state "")   ; new database → stale completion catalog
+  (psql--st! 'samples '())    ; …and its counters aren't comparable
+  (when (and (psql--view (current-buffer)) (not (psql--url-pending?)))
+    (psql-refresh)))
+
+(define (psql--on-dashboard-option-changed _val)
+  (when (and (equal? (current-buffer) "*psql-dashboard*")
+             (not (psql--url-pending?))
+             (not (psql--fetching?)))
+    (psql--load-dashboard "*psql-dashboard*" #t)))
+
+(when (not (package-loaded? psql--plugin-id))
+  (add-option-watcher "psql-url"            (lambda (v) (psql--on-url-changed v)))
+  (add-option-watcher "psql-dashboard-rows" (lambda (v) (psql--on-dashboard-option-changed v))))
+
 ;; ── keymaps ───────────────────────────────────────────────────────────────────
 ;; Dashboard / schema / table buffers (list views — no line-number gutter).
-(set-option "line-numbers:psql-mode" "false")
+(set-option "line-numbers:psql-mode" #f)
 (define-key "psql-mode" "r" 'psql-refresh)
 (define-key "psql-mode" "tab" 'psql-toggle-fold)
 (define-key "psql-mode" "enter" 'psql-visit)
@@ -2664,7 +2768,7 @@
 (define-key "psql-mode" "ctrl-c ctrl-g" 'psql-cancel)
 
 ;; Results / error buffers: read-only scroll + copy.
-(set-option "line-numbers:psql-result-mode" "false")
+(set-option "line-numbers:psql-result-mode" #f)
 (define-key "psql-result-mode" "y y" 'psql-copy-line)
 (define-key "psql-result-mode" "shift-y" 'psql-copy-buffer)
 (define-key "psql-result-mode" "n" 'next-line)
@@ -2672,7 +2776,7 @@
 (define-key "psql-result-mode" "q" 'kill-buffer)
 
 ;; The EXPLAIN plan: fold nodes, copy, close.
-(set-option "line-numbers:psql-plan-mode" "false")
+(set-option "line-numbers:psql-plan-mode" #f)
 (define-key "psql-plan-mode" "tab" 'psql-toggle-fold)
 (define-key "psql-plan-mode" "enter" 'psql-toggle-fold)
 (define-key "psql-plan-mode" "y y" 'psql-copy-line)
